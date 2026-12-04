@@ -15,9 +15,6 @@ from PIL import Image
 # CONFIGURACIÓN — LITIGATION
 # ============================================================
 
-SMTP_SERVER = "smtp.office365.com"
-SMTP_PORT = 587
-
 URL_LOGO_GITHUB = "https://raw.githubusercontent.com/Iamnotmanolotaco/Inmigration-USCIS-Alerts-Automation/main/clgimage.png"
 URL_BANNER_GITHUB = "https://raw.githubusercontent.com/Iamnotmanolotaco/Inmigration-USCIS-Alerts-Automation/main/banner.png"
 
@@ -31,12 +28,31 @@ LITIGATION_TO = ["kia@communitylawgroup.com"]
 LITIGATION_CC = [
     "litigationdepartment@communitylawgroup.com",
     # ⬇️ AGREGA AQUÍ EL RESTO DEL EQUIPO DE KIA
-    # "asistente1@communitylawgroup.com",
-    # "paralegal1@communitylawgroup.com",
 ]
 
-# Estados a excluir (además de RFE)
-EXCLUDED_STATUSES = []  # ej. ["CLOSED", "SATISFIED"] si quieres excluir más
+EXCLUDED_STATUSES = []
+
+# ============================================================
+# SECRETS — SMTP (server, port, username, password)
+# ============================================================
+# .streamlit/secrets.toml:
+#   [smtp]
+#   server = "smtp.office365.com"
+#   port = 587
+#   username = "..."
+#   password = "..."
+
+def get_smtp_config():
+    try:
+        smtp = st.secrets["smtp"]
+        return {
+            "server": smtp["server"],
+            "port": int(smtp["port"]),
+            "username": smtp["username"],
+            "password": smtp["password"],
+        }
+    except Exception:
+        return None
 
 # ============================================================
 # IMÁGENES
@@ -90,12 +106,6 @@ def calcular_dias_hasta_deadline(deadline, fecha_ref):
         return None
 
 def calcular_desktime(days_until):
-    """
-    Regla: Deadline vs. hoy.
-      - days_until < 0  -> LATE (ya venció)
-      - days_until >= 0 -> ON TIME (aún no vence)
-      - None            -> UNKNOWN
-    """
     if days_until is None or pd.isna(days_until):
         return "UNKNOWN"
     return "LATE" if days_until < 0 else "ON TIME"
@@ -134,7 +144,6 @@ def get_desktime_style(desktime):
 # ============================================================
 
 def generar_html_correo(cases, fecha_ref, logo_cid=None):
-    # Excluir RFE y estados excluidos
     is_rfe = cases['Case Status'].apply(is_rfe_case) if 'Case Status' in cases.columns else pd.Series([False]*len(cases), index=cases.index)
     is_exc = cases['Case Status'].apply(is_excluded_status) if 'Case Status' in cases.columns else pd.Series([False]*len(cases), index=cases.index)
     excluded_mask = is_rfe | is_exc
@@ -270,14 +279,6 @@ def generar_html_correo(cases, fecha_ref, logo_cid=None):
                         <div class="stat-label">Total Cases</div>
                     </div>
                     <div class="stat-card">
-                        <div class="stat-number"><strong class="text-urgent">{urgent}</strong></div>
-                        <div class="stat-label">Overdue Cases</div>
-                    </div>
-                    <div class="stat-card">
-                        <div class="stat-number"><strong class="text-warning">{upcoming_count}</strong></div>
-                        <div class="stat-label">Upcoming Deadline</div>
-                    </div>
-                    <div class="stat-card">
                         <div class="stat-number"><strong class="text-late">{late_count}</strong></div>
                         <div class="stat-label">Desktime: Late</div>
                     </div>
@@ -285,11 +286,14 @@ def generar_html_correo(cases, fecha_ref, logo_cid=None):
                         <div class="stat-number"><strong class="text-ontime">{ontime_count}</strong></div>
                         <div class="stat-label">Desktime: On Time</div>
                     </div>
+                    <div class="stat-card">
+                        <div class="stat-number"><strong class="text-warning">{upcoming_count}</strong></div>
+                        <div class="stat-label">Upcoming Deadline</div>
+                    </div>
                 </div>
             </div>
     """
 
-    # Tabla Overdue
     if len(overdue) > 0:
         html += f"""
             <div class="table-section">
@@ -320,7 +324,6 @@ def generar_html_correo(cases, fecha_ref, logo_cid=None):
             """
         html += "</tbody></table></div>"
 
-    # Tabla Upcoming
     if len(upcoming) > 0:
         html += f"""
             <div class="table-section">
@@ -374,12 +377,11 @@ def generar_html_correo(cases, fecha_ref, logo_cid=None):
 # ENVÍO SMTP
 # ============================================================
 
-def enviar_correo_smtp(smtp_server, smtp_port, username, password,
-                       to_emails, cc_emails, subject, html_body, logo_bytes=None):
+def enviar_correo_smtp(smtp_cfg, to_emails, cc_emails, subject, html_body, logo_bytes=None):
     try:
         msg = MIMEMultipart('related')
         msg['Subject'] = subject
-        msg['From'] = username
+        msg['From'] = smtp_cfg["username"]
         msg['To'] = ", ".join(to_emails)
         if cc_emails:
             msg['CC'] = ", ".join(cc_emails)
@@ -399,10 +401,10 @@ def enviar_correo_smtp(smtp_server, smtp_port, username, password,
                 print(f"⚠️ Error adjuntando logo: {e}")
 
         context = ssl.create_default_context()
-        with smtplib.SMTP(smtp_server, smtp_port) as server:
+        with smtplib.SMTP(smtp_cfg["server"], smtp_cfg["port"]) as server:
             server.starttls(context=context)
-            server.login(username, password)
-            server.sendmail(username, to_emails + (cc_emails or []), msg.as_string())
+            server.login(smtp_cfg["username"], smtp_cfg["password"])
+            server.sendmail(smtp_cfg["username"], to_emails + (cc_emails or []), msg.as_string())
         return True, "Correo enviado exitosamente"
     except Exception as e:
         return False, f"Error al enviar: {str(e)}"
@@ -411,7 +413,7 @@ def enviar_correo_smtp(smtp_server, smtp_port, username, password,
 # PROCESAMIENTO PRINCIPAL
 # ============================================================
 
-def procesar_alertas(df, fecha_ref, smtp_user, smtp_pass, test_email=None, enviar_reales=False):
+def procesar_alertas(df, fecha_ref, smtp_cfg, test_email=None, enviar_reales=False):
     resultados, errores = [], []
 
     if 'Deadline' not in df.columns:
@@ -443,10 +445,9 @@ def procesar_alertas(df, fecha_ref, smtp_user, smtp_pass, test_email=None, envia
         cc_email = LITIGATION_CC
         subject = f"LITIGATION - Case Deadline Report - {fecha_ref.strftime('%m/%d/%Y')}"
 
-    if enviar_reales and smtp_user and smtp_pass:
+    if enviar_reales and smtp_cfg:
         ok, msg = enviar_correo_smtp(
-            SMTP_SERVER, SMTP_PORT, smtp_user, smtp_pass,
-            to_email, cc_email, subject, html_body, logo_bytes
+            smtp_cfg, to_email, cc_email, subject, html_body, logo_bytes
         )
         if ok:
             resultados.append(f"✅ Enviado a {', '.join(to_email)} (CC: {', '.join(cc_email) if cc_email else '—'})")
@@ -461,7 +462,7 @@ def procesar_alertas(df, fecha_ref, smtp_user, smtp_pass, test_email=None, envia
     return resultados, errores
 
 # ============================================================
-# STREAMLIT UI (misma paleta / estilo)
+# PALETA DE COLORES
 # ============================================================
 
 def get_colors(dark=False):
@@ -489,34 +490,147 @@ def get_colors(dark=False):
         "metric_bg":"#eef2f6","shadow":"rgba(0,0,0,0.1)"
     }
 
+# ============================================================
+# STREAMLIT UI
+# ============================================================
+
 st.set_page_config(page_title="Litigation Alert System", page_icon="⚖️", layout="wide", initial_sidebar_state="expanded")
 
 if 'dark_mode' not in st.session_state:
     st.session_state.dark_mode = False
 
-def inject_css(c):
+def inject_css(c, dark=False):
     st.markdown(f"""
     <style>
-        #MainMenu {{ visibility:hidden; }} footer {{ visibility:hidden; }}
-        .stApp {{ background-color:{c['bg']}; }}
+        :root {{ color-scheme: {'dark' if dark else 'light'}; }}
+
+        #MainMenu {{ visibility:hidden; }}
+        footer {{ visibility:hidden; }}
+
+        .stApp,
+        [data-testid="stAppViewContainer"],
+        [data-testid="stHeader"],
+        [data-testid="stToolbar"],
+        [data-testid="stDecoration"],
+        [data-testid="stStatusWidget"] {{
+            background-color: {c['bg']} !important;
+            color: {c['text_primary']} !important;
+        }}
+
+        [data-testid="stSidebar"],
+        [data-testid="stSidebarContent"],
+        section[data-testid="stSidebar"] {{
+            background: linear-gradient(180deg, {c['sidebar_grad1']}, {c['sidebar_grad2']}) !important;
+            border-right: 2px solid {c['blue']} !important;
+        }}
+
+        .stApp p, .stApp span, .stApp label, .stApp div,
+        [data-testid="stMarkdownContainer"],
+        [data-testid="stMarkdownContainer"] p,
+        [data-testid="stMarkdownContainer"] span,
+        [data-testid="stMarkdownContainer"] li,
+        [data-testid="stWidgetLabel"],
+        [data-testid="stWidgetLabel"] p {{
+            color: {c['text_primary']} !important;
+        }}
+
+        section[data-testid="stSidebar"] p,
+        section[data-testid="stSidebar"] span,
+        section[data-testid="stSidebar"] label,
+        section[data-testid="stSidebar"] div,
+        section[data-testid="stSidebar"] .stMarkdown p {{
+            color: {c['text_sidebar']} !important;
+        }}
+
+        .stTextInput input,
+        .stDateInput input,
+        .stNumberInput input,
+        [data-testid="stTextInput"] input,
+        [data-testid="stDateInput"] input {{
+            background-color: {c['card_bg']} !important;
+            color: {c['text_primary']} !important;
+            border: 1px solid {c['card_border']} !important;
+            border-radius: 8px !important;
+            padding: 10px 14px !important;
+            font-size: 14px !important;
+        }}
+
+        section[data-testid="stSidebar"] .stTextInput input,
+        section[data-testid="stSidebar"] .stDateInput input {{
+            color: {c['text_sidebar']} !important;
+        }}
+
+        [data-testid="stFileUploader"],
+        [data-testid="stFileUploader"] section,
+        [data-testid="stFileUploader"] div {{
+            background-color: {c['card_bg']} !important;
+            color: {c['text_primary']} !important;
+            border-color: {c['card_border']} !important;
+        }}
+
+        [data-testid="stFileUploader"] button {{
+            background-color: {c['card_bg']} !important;
+            color: {c['text_primary']} !important;
+            border: 1px solid {c['card_border']} !important;
+            border-radius: 8px !important;
+        }}
+
+        [data-testid="stExpander"] {{
+            background-color: {c['card_bg']} !important;
+            border: 1px solid {c['card_border']} !important;
+            border-radius: 10px !important;
+        }}
+        [data-testid="stExpander"] summary,
+        [data-testid="stExpander"] summary span,
+        [data-testid="stExpander"] p {{
+            color: {c['text_primary']} !important;
+        }}
+
+        [data-testid="stDataFrame"],
+        [data-testid="stDataFrame"] div {{
+            background-color: {c['card_bg']} !important;
+            color: {c['text_primary']} !important;
+        }}
+
+        [data-testid="stCheckbox"] label span,
+        [data-testid="stToggle"] label span {{
+            color: {c['text_sidebar']} !important;
+        }}
+
+        .stButton > button {{
+            border-radius: 10px !important;
+            font-weight: 700 !important;
+            border: none !important;
+            padding: 10px 16px !important;
+        }}
+        .stButton > button[kind="primary"] {{
+            background: linear-gradient(135deg, {c['blue']}, {c['purple']}) !important;
+            color: #fff !important;
+        }}
+        .stButton > button[kind="secondary"] {{
+            background: rgba(255,255,255,0.10) !important;
+            color: {c['text_sidebar']} !important;
+            border: 1px solid rgba(255,255,255,0.15) !important;
+        }}
+
+        [data-testid="stAlert"] {{
+            background-color: {c['card_bg']} !important;
+            color: {c['text_primary']} !important;
+            border-radius: 8px !important;
+        }}
+
+        .stSpinner > div {{ border-color: {c['blue']} !important; }}
+
         @keyframes fadeInUp {{ from {{opacity:0; transform:translateY(20px);}} to {{opacity:1; transform:translateY(0);}} }}
-        .css-1d391kg {{ background:linear-gradient(180deg,{c['sidebar_grad1']},{c['sidebar_grad2']}) !important; border-right:2px solid {c['blue']} !important; }}
-        .css-1d391kg .stMarkdown, .css-1d391kg label, .css-1d391kg .stMarkdown p {{ color:{c['text_sidebar']} !important; }}
+
         .sidebar-title {{ text-align:center; padding:16px 0 12px 0; border-bottom:2px solid {c['blue']}; margin-bottom:16px; }}
         .sidebar-title .main {{ font-weight:800; color:{c['text_sidebar']}; font-size:24px; }}
         .sidebar-title .sub {{ font-size:12px; color:{c['text_secondary']}; letter-spacing:1.5px; font-weight:600; }}
-        .sidebar-section {{ background:rgba(255,255,255,0.06); border-radius:10px; padding:12px 16px; margin-bottom:12px; border:1px solid rgba(255,255,255,0.08); }}
+        .sidebar-section {{ background:rgba(128,128,128,0.10); border-radius:10px; padding:12px 16px; margin-bottom:12px; border:1px solid rgba(128,128,128,0.15); }}
         .sidebar-section .icon {{ font-size:18px; margin-right:8px; }}
         .sidebar-section .label {{ font-weight:700; color:{c['text_sidebar']}; font-size:14px; }}
         .sidebar-section .desc {{ font-size:12px; color:{c['text_secondary']}; margin-top:2px; }}
-        .css-1d391kg .stTextInput input, .css-1d391kg .stDateInput input {{
-            background:{c['card_bg']} !important; color:{c['text_sidebar']} !important;
-            border-color:{c['card_border']} !important; border-radius:8px !important;
-            padding:10px 14px !important; font-size:14px !important;
-        }}
-        .css-1d391kg .stButton > button {{ border-radius:10px !important; font-weight:700 !important; border:none !important; padding:10px 16px !important; }}
-        .css-1d391kg .stButton > button:first-child {{ background:linear-gradient(135deg,{c['blue']},{c['purple']}) !important; color:#fff !important; }}
-        .css-1d391kg .stButton > button:last-child {{ background:rgba(255,255,255,0.10) !important; color:{c['text_sidebar']} !important; border:1px solid rgba(255,255,255,0.15) !important; }}
+
         .metric-container {{ border-radius:12px; padding:18px 16px; text-align:center; border:2px solid {c['card_border']}; background:{c['metric_bg']}; min-height:100px; display:flex; flex-direction:column; justify-content:center; animation:fadeInUp 0.5s ease-out; }}
         .metric-container:hover {{ transform:translateY(-4px); box-shadow:0 6px 20px {c['shadow']}; }}
         .metric-value {{ font-size:38px; font-weight:800; line-height:1.2; }}
@@ -526,12 +640,12 @@ def inject_css(c):
         .metric-green .metric-value {{ color:{c['green']}; }} .metric-green .metric-label {{ color:{c['green_dark']}; }} .metric-green {{ border-color:{c['green']}; }}
         .metric-blue .metric-value {{ color:{c['blue']}; }} .metric-blue .metric-label {{ color:{c['blue_dark']}; }} .metric-blue {{ border-color:{c['blue']}; }}
         .metric-purple .metric-value {{ color:{c['purple']}; }} .metric-purple .metric-label {{ color:{c['purple']}; }} .metric-purple {{ border-color:{c['purple']}; }}
+
         .result-success {{ background:rgba(46,204,113,0.10); border-left:6px solid {c['green']}; padding:14px 18px; border-radius:6px; margin:6px 0; color:{c['text_primary']}; font-size:15px; }}
         .result-error {{ background:rgba(231,76,60,0.10); border-left:6px solid {c['red']}; padding:14px 18px; border-radius:6px; margin:6px 0; color:{c['text_primary']}; font-size:15px; }}
         .result-info {{ background:rgba(52,152,219,0.10); border-left:6px solid {c['info']}; padding:14px 18px; border-radius:6px; margin:6px 0; color:{c['text_primary']}; font-size:15px; }}
+
         .footer {{ text-align:center; padding:20px; color:{c['text_secondary']}; font-size:13px; border-top:2px solid {c['card_border']}; margin-top:30px; }}
-        h1,h2,h3,h4,h5,h6 {{ color:{c['text_primary']} !important; font-weight:700 !important; }}
-        .stMarkdown, .stText, .stCaption, label {{ color:{c['text_secondary']} !important; }}
         .banner-container {{ border-radius:14px; overflow:hidden; margin-bottom:25px; box-shadow:0 4px 20px {c['shadow']}; }}
     </style>
     """, unsafe_allow_html=True)
@@ -549,8 +663,12 @@ def render_banner(c):
         """, unsafe_allow_html=True)
 
 colors = get_colors(st.session_state.dark_mode)
-inject_css(colors)
+inject_css(colors, dark=st.session_state.dark_mode)
 render_banner(colors)
+
+# Credenciales desde secrets
+smtp_cfg = get_smtp_config()
+smtp_configured = smtp_cfg is not None
 
 with st.sidebar:
     st.markdown(f"""
@@ -566,9 +684,11 @@ with st.sidebar:
         st.session_state.dark_mode = dm
         st.rerun()
 
-    st.markdown('<div class="sidebar-section"><span class="icon">📧</span><span class="label">Correo</span><div class="desc">Configuración SMTP</div></div>', unsafe_allow_html=True)
-    smtp_user = st.text_input("Usuario", value="", placeholder="tu@email.com", label_visibility="collapsed")
-    smtp_pass = st.text_input("Contraseña", type="password", placeholder="••••••••", label_visibility="collapsed")
+    st.markdown('<div class="sidebar-section"><span class="icon">📧</span><span class="label">Correo</span><div class="desc">Credenciales desde secrets</div></div>', unsafe_allow_html=True)
+    if smtp_configured:
+        st.success(f"✅ SMTP: {smtp_cfg['server']}:{smtp_cfg['port']} · {smtp_cfg['username']}")
+    else:
+        st.warning("⚠️ No se encontraron credenciales SMTP en secrets.\n\nConfigura `[smtp]` con server, port, username y password.")
 
     st.markdown('<div class="sidebar-section"><span class="icon">📁</span><span class="label">Datos</span><div class="desc">Carga tu Excel de Litigio</div></div>', unsafe_allow_html=True)
     uploaded = st.file_uploader("Archivo Excel", type=['xlsx','xls'], label_visibility="collapsed")
@@ -617,11 +737,14 @@ if uploaded is not None:
         st.dataframe(df.head(10), use_container_width=True)
 
     if enviar_reales or simular:
-        if enviar_reales and (not smtp_user or not smtp_pass):
-            st.error("⚠️ Ingresa tus credenciales SMTP para enviar correos reales")
+        if enviar_reales and not smtp_configured:
+            st.error("⚠️ No hay credenciales SMTP en secrets. Configura `[smtp]` con server, port, username y password.")
         else:
             with st.spinner("⏳ Procesando alertas..."):
-                resultados, errores = procesar_alertas(df, fecha_ref, smtp_user, smtp_pass, test_email, enviar_reales)
+                resultados, errores = procesar_alertas(
+                    df, fecha_ref, smtp_cfg,
+                    test_email, enviar_reales
+                )
 
             st.markdown("---")
             st.markdown('<div style="font-weight:700; font-size:20px;">📋 Resultados</div>', unsafe_allow_html=True)
