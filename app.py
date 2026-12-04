@@ -39,12 +39,6 @@ EXCLUDED_STATUSES = []
 # ============================================================
 # SECRETS — SMTP
 # ============================================================
-# .streamlit/secrets.toml:
-#   [smtp]
-#   server = "smtp.office365.com"
-#   port = 587
-#   username = "..."
-#   password = "..."
 
 def get_smtp_config():
     try:
@@ -71,16 +65,10 @@ def get_image_from_github(url):
 
 
 def optimizar_logo(logo_bytes, target_width=LOGO_WIDTH, max_bytes=LOGO_MAX_BYTES):
-    """
-    Redimensiona el logo conservando transparencia (PNG con canal alfa).
-    Si pesa demasiado, reduce el ancho progresivamente. Nunca aplana a blanco.
-    """
     if logo_bytes is None:
         return None, None
     try:
         original = Image.open(BytesIO(logo_bytes))
-
-        # Conservar transparencia si existe
         if original.mode not in ('RGBA', 'LA'):
             original = original.convert('RGBA')
 
@@ -88,12 +76,10 @@ def optimizar_logo(logo_bytes, target_width=LOGO_WIDTH, max_bytes=LOGO_MAX_BYTES
         target_height = int(target_width * (h / w))
         img = original.resize((target_width, target_height), Image.Resampling.LANCZOS)
 
-        # Guardar PNG con transparencia, optimizando peso
         out = BytesIO()
         img.save(out, format='PNG', optimize=True)
         data = out.getvalue()
 
-        # Si excede el límite, reducir ancho progresivamente (sin perder alfa)
         for width in (110, 100, 90, 80, 70, 60):
             if len(data) <= max_bytes:
                 break
@@ -109,7 +95,6 @@ def optimizar_logo(logo_bytes, target_width=LOGO_WIDTH, max_bytes=LOGO_MAX_BYTES
 
 
 def get_logo_bytes():
-    """Devuelve (bytes, mime_type) del logo optimizado en PNG."""
     raw = get_image_from_github(URL_LOGO_GITHUB)
     if not raw:
         return None, None
@@ -154,6 +139,11 @@ def is_excluded_status(status):
     s = str(status).strip().upper()
     return any(ex.upper() in s for ex in EXCLUDED_STATUSES)
 
+def is_satisfied(status):
+    if pd.isna(status):
+        return False
+    return str(status).strip().upper() == "SATISFIED"
+
 def get_days_style(days):
     if days <= 0:
         return "days-critical", f"{abs(days)} days overdue"
@@ -179,7 +169,8 @@ def get_desktime_style(desktime):
 def generar_html_correo(cases, fecha_ref, logo_cid=None):
     is_rfe = cases['Case Status'].apply(is_rfe_case) if 'Case Status' in cases.columns else pd.Series([False]*len(cases), index=cases.index)
     is_exc = cases['Case Status'].apply(is_excluded_status) if 'Case Status' in cases.columns else pd.Series([False]*len(cases), index=cases.index)
-    excluded_mask = is_rfe | is_exc
+    is_sat = cases['Deadline Status'].apply(is_satisfied) if 'Deadline Status' in cases.columns else pd.Series([False]*len(cases), index=cases.index)
+    excluded_mask = is_rfe | is_exc | is_sat
 
     df = cases[~excluded_mask].copy()
     if len(df) == 0:
@@ -195,6 +186,7 @@ def generar_html_correo(cases, fecha_ref, logo_cid=None):
     urgent = len(overdue)
     upcoming_count = len(upcoming)
     rfe_excluded = is_rfe.sum()
+    satisfied_excluded = is_sat.sum()
     late_count = (df['Desktime'] == "LATE").sum()
     ontime_count = (df['Desktime'] == "ON TIME").sum()
 
@@ -394,6 +386,13 @@ def generar_html_correo(cases, fecha_ref, logo_cid=None):
             </div>
         """
 
+    if satisfied_excluded > 0:
+        html += f"""
+            <div class="rfe-note" style="background:#d1fae5; border-left-color:#1e8449; color:#145a32;">
+                ✅ <strong>Note:</strong> {satisfied_excluded} case(s) with Deadline Status = SATISFIED have been excluded from this report (already managed).
+            </div>
+        """
+
     html += f"""
             <div class="email-footer">
                 <div class="footer-text">Litigation Team Alerting System - Automatically generated</div>
@@ -458,6 +457,10 @@ def procesar_alertas(df, fecha_ref, smtp_cfg, test_email=None, enviar_reales=Fal
     df = df.copy()
     df['Days_Until'] = df['Deadline'].apply(lambda x: calcular_dias_hasta_deadline(x, fecha_ref))
 
+    # Excluir SATISFIED (ya gestionados) antes de filtrar por ventana
+    if 'Deadline Status' in df.columns:
+        df = df[~df['Deadline Status'].apply(is_satisfied)]
+
     mask_upcoming = (df['Days_Until'] >= 0) & (df['Days_Until'] <= DAYS_BEFORE)
     mask_overdue = (df['Days_Until'] < 0) & (df['Days_Until'] >= -DAYS_AFTER)
     df_alerts = df[mask_upcoming | mask_overdue].copy()
@@ -470,7 +473,7 @@ def procesar_alertas(df, fecha_ref, smtp_cfg, test_email=None, enviar_reales=Fal
 
     html_body = generar_html_correo(df_alerts, fecha_ref, logo_cid)
     if html_body is None:
-        return [], ["⚠️ Todos los casos son RFE / excluidos - no se generó correo"]
+        return [], ["⚠️ Todos los casos son RFE / SATISFIED / excluidos - no se generó correo"]
 
     if test_email:
         to_email = [test_email]
@@ -504,7 +507,6 @@ def procesar_alertas(df, fecha_ref, smtp_cfg, test_email=None, enviar_reales=Fal
 
 st.set_page_config(page_title="Litigation Alert System", page_icon="⚖️", layout="wide", initial_sidebar_state="expanded")
 
-# Banner (solo imagen, sin colores forzados)
 banner_b64 = get_banner_base64()
 if banner_b64:
     st.markdown(f'<div style="border-radius:14px; overflow:hidden; margin-bottom:20px;"><img src="{banner_b64}" style="width:100%; height:auto; display:block;"></div>', unsafe_allow_html=True)
@@ -512,7 +514,6 @@ else:
     st.title("⚖️ LITIGATION TEAM")
     st.caption("Deadline and Case Management System")
 
-# SMTP desde secrets (sin exponer datos)
 smtp_cfg = get_smtp_config()
 smtp_configured = smtp_cfg is not None
 
@@ -561,7 +562,7 @@ if uploaded is not None:
 
     st.subheader("📊 Resumen de datos")
 
-    c1, c2, c3, c4 = st.columns(4)
+    c1, c2, c3, c4, c5 = st.columns(5)
     with c1:
         st.metric("Registros", len(df))
 
@@ -570,14 +571,21 @@ if uploaded is not None:
         with c2:
             st.metric("RFE", rfe_count)
 
+    if 'Deadline Status' in df.columns:
+        sat_count = df['Deadline Status'].apply(is_satisfied).sum()
+        with c3:
+            st.metric("Satisfied", sat_count)
+
     if 'Deadline' in df.columns:
         df_temp = df.copy()
+        if 'Deadline Status' in df_temp.columns:
+            df_temp = df_temp[~df_temp['Deadline Status'].apply(is_satisfied)]
         df_temp['Days_Until'] = df_temp['Deadline'].apply(lambda x: calcular_dias_hasta_deadline(x, fecha_ref))
         late = ((df_temp['Days_Until'] < 0) & (df_temp['Days_Until'] >= -DAYS_AFTER)).sum()
-        with c3:
+        with c4:
             st.metric("Late", late)
         ontime = ((df_temp['Days_Until'] >= 0) & (df_temp['Days_Until'] <= DAYS_BEFORE)).sum()
-        with c4:
+        with c5:
             st.metric("On Time", ontime)
 
     with st.expander("👁️ Vista previa de datos"):
