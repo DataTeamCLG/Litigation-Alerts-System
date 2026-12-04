@@ -33,7 +33,7 @@ LITIGATION_CC = [
 EXCLUDED_STATUSES = []
 
 # ============================================================
-# SECRETS — SMTP (server, port, username, password)
+# SECRETS — SMTP
 # ============================================================
 # .streamlit/secrets.toml:
 #   [smtp]
@@ -462,276 +462,86 @@ def procesar_alertas(df, fecha_ref, smtp_cfg, test_email=None, enviar_reales=Fal
     return resultados, errores
 
 # ============================================================
-# PALETA DE COLORES
-# ============================================================
-
-def get_colors(dark=False):
-    if dark:
-        return {
-            "bg":"#0a0e14","card_bg":"#161a22","card_border":"#2a303a",
-            "text_primary":"#e8edf2","text_secondary":"#8a9bb0","text_dark":"#f0f4f8",
-            "text_sidebar":"#ffffff","sidebar_grad1":"#0d1117","sidebar_grad2":"#161a22",
-            "blue":"#4a8bc2","blue_dark":"#2a5a7a","red":"#e74c3c","red_dark":"#a93226",
-            "yellow":"#f1c40f","yellow_dark":"#b7950b","green":"#2ecc71","green_dark":"#1a7a42",
-            "purple":"#8e44ad","orange":"#e67e22","teal":"#1abc9c",
-            "urgent":"#e74c3c","warning":"#f39c12","success":"#2ecc71","info":"#3498db",
-            "header_bg":"#0d1117","banner_grad1":"#1a2744","banner_grad2":"#2a4a6a",
-            "metric_bg":"#1c2430","shadow":"rgba(0,0,0,0.6)"
-        }
-    return {
-        "bg":"#e8edf2","card_bg":"#ffffff","card_border":"#c8d0d8",
-        "text_primary":"#1a2a3a","text_secondary":"#4a5a6a","text_dark":"#0d1a2a",
-        "text_sidebar":"#1a2a3a","sidebar_grad1":"#e8edf2","sidebar_grad2":"#d5dde6",
-        "blue":"#1a4a7a","blue_dark":"#0d2a4a","red":"#c0392b","red_dark":"#922b21",
-        "yellow":"#d4ac0d","yellow_dark":"#9a7d0a","green":"#1e8449","green_dark":"#145a32",
-        "purple":"#6c3483","orange":"#ca6f1e","teal":"#148f77",
-        "urgent":"#c0392b","warning":"#e67e22","success":"#27ae60","info":"#1e40af",
-        "header_bg":"#f0f4f8","banner_grad1":"#1a3a5c","banner_grad2":"#4a7c9c",
-        "metric_bg":"#eef2f6","shadow":"rgba(0,0,0,0.1)"
-    }
-
-# ============================================================
 # STREAMLIT UI
 # ============================================================
 
 st.set_page_config(page_title="Litigation Alert System", page_icon="⚖️", layout="wide", initial_sidebar_state="expanded")
 
-if 'dark_mode' not in st.session_state:
-    st.session_state.dark_mode = False
+# Banner (solo imagen, sin colores forzados)
+banner_b64 = get_banner_base64()
+if banner_b64:
+    st.markdown(f'<div style="border-radius:14px; overflow:hidden; margin-bottom:20px;"><img src="{banner_b64}" style="width:100%; height:auto; display:block;"></div>', unsafe_allow_html=True)
+else:
+    st.title("⚖️ LITIGATION TEAM")
+    st.caption("Deadline and Case Management System")
 
-def inject_css(c, dark=False):
-    st.markdown(f"""
-    <style>
-        :root {{ color-scheme: {'dark' if dark else 'light'}; }}
-
-        #MainMenu {{ visibility:hidden; }}
-        footer {{ visibility:hidden; }}
-
-        .stApp,
-        [data-testid="stAppViewContainer"],
-        [data-testid="stHeader"],
-        [data-testid="stToolbar"],
-        [data-testid="stDecoration"],
-        [data-testid="stStatusWidget"] {{
-            background-color: {c['bg']} !important;
-            color: {c['text_primary']} !important;
-        }}
-
-        [data-testid="stSidebar"],
-        [data-testid="stSidebarContent"],
-        section[data-testid="stSidebar"] {{
-            background: linear-gradient(180deg, {c['sidebar_grad1']}, {c['sidebar_grad2']}) !important;
-            border-right: 2px solid {c['blue']} !important;
-        }}
-
-        .stApp p, .stApp span, .stApp label, .stApp div,
-        [data-testid="stMarkdownContainer"],
-        [data-testid="stMarkdownContainer"] p,
-        [data-testid="stMarkdownContainer"] span,
-        [data-testid="stMarkdownContainer"] li,
-        [data-testid="stWidgetLabel"],
-        [data-testid="stWidgetLabel"] p {{
-            color: {c['text_primary']} !important;
-        }}
-
-        section[data-testid="stSidebar"] p,
-        section[data-testid="stSidebar"] span,
-        section[data-testid="stSidebar"] label,
-        section[data-testid="stSidebar"] div,
-        section[data-testid="stSidebar"] .stMarkdown p {{
-            color: {c['text_sidebar']} !important;
-        }}
-
-        .stTextInput input,
-        .stDateInput input,
-        .stNumberInput input,
-        [data-testid="stTextInput"] input,
-        [data-testid="stDateInput"] input {{
-            background-color: {c['card_bg']} !important;
-            color: {c['text_primary']} !important;
-            border: 1px solid {c['card_border']} !important;
-            border-radius: 8px !important;
-            padding: 10px 14px !important;
-            font-size: 14px !important;
-        }}
-
-        section[data-testid="stSidebar"] .stTextInput input,
-        section[data-testid="stSidebar"] .stDateInput input {{
-            color: {c['text_sidebar']} !important;
-        }}
-
-        [data-testid="stFileUploader"],
-        [data-testid="stFileUploader"] section,
-        [data-testid="stFileUploader"] div {{
-            background-color: {c['card_bg']} !important;
-            color: {c['text_primary']} !important;
-            border-color: {c['card_border']} !important;
-        }}
-
-        [data-testid="stFileUploader"] button {{
-            background-color: {c['card_bg']} !important;
-            color: {c['text_primary']} !important;
-            border: 1px solid {c['card_border']} !important;
-            border-radius: 8px !important;
-        }}
-
-        [data-testid="stExpander"] {{
-            background-color: {c['card_bg']} !important;
-            border: 1px solid {c['card_border']} !important;
-            border-radius: 10px !important;
-        }}
-        [data-testid="stExpander"] summary,
-        [data-testid="stExpander"] summary span,
-        [data-testid="stExpander"] p {{
-            color: {c['text_primary']} !important;
-        }}
-
-        [data-testid="stDataFrame"],
-        [data-testid="stDataFrame"] div {{
-            background-color: {c['card_bg']} !important;
-            color: {c['text_primary']} !important;
-        }}
-
-        [data-testid="stCheckbox"] label span,
-        [data-testid="stToggle"] label span {{
-            color: {c['text_sidebar']} !important;
-        }}
-
-        .stButton > button {{
-            border-radius: 10px !important;
-            font-weight: 700 !important;
-            border: none !important;
-            padding: 10px 16px !important;
-        }}
-        .stButton > button[kind="primary"] {{
-            background: linear-gradient(135deg, {c['blue']}, {c['purple']}) !important;
-            color: #fff !important;
-        }}
-        .stButton > button[kind="secondary"] {{
-            background: rgba(255,255,255,0.10) !important;
-            color: {c['text_sidebar']} !important;
-            border: 1px solid rgba(255,255,255,0.15) !important;
-        }}
-
-        [data-testid="stAlert"] {{
-            background-color: {c['card_bg']} !important;
-            color: {c['text_primary']} !important;
-            border-radius: 8px !important;
-        }}
-
-        .stSpinner > div {{ border-color: {c['blue']} !important; }}
-
-        @keyframes fadeInUp {{ from {{opacity:0; transform:translateY(20px);}} to {{opacity:1; transform:translateY(0);}} }}
-
-        .sidebar-title {{ text-align:center; padding:16px 0 12px 0; border-bottom:2px solid {c['blue']}; margin-bottom:16px; }}
-        .sidebar-title .main {{ font-weight:800; color:{c['text_sidebar']}; font-size:24px; }}
-        .sidebar-title .sub {{ font-size:12px; color:{c['text_secondary']}; letter-spacing:1.5px; font-weight:600; }}
-        .sidebar-section {{ background:rgba(128,128,128,0.10); border-radius:10px; padding:12px 16px; margin-bottom:12px; border:1px solid rgba(128,128,128,0.15); }}
-        .sidebar-section .icon {{ font-size:18px; margin-right:8px; }}
-        .sidebar-section .label {{ font-weight:700; color:{c['text_sidebar']}; font-size:14px; }}
-        .sidebar-section .desc {{ font-size:12px; color:{c['text_secondary']}; margin-top:2px; }}
-
-        .metric-container {{ border-radius:12px; padding:18px 16px; text-align:center; border:2px solid {c['card_border']}; background:{c['metric_bg']}; min-height:100px; display:flex; flex-direction:column; justify-content:center; animation:fadeInUp 0.5s ease-out; }}
-        .metric-container:hover {{ transform:translateY(-4px); box-shadow:0 6px 20px {c['shadow']}; }}
-        .metric-value {{ font-size:38px; font-weight:800; line-height:1.2; }}
-        .metric-label {{ font-size:14px; font-weight:700; text-transform:uppercase; letter-spacing:0.8px; margin-top:4px; }}
-        .metric-red .metric-value {{ color:{c['red']}; }} .metric-red .metric-label {{ color:{c['red_dark']}; }} .metric-red {{ border-color:{c['red']}; }}
-        .metric-yellow .metric-value {{ color:{c['yellow_dark']}; }} .metric-yellow .metric-label {{ color:{c['yellow_dark']}; }} .metric-yellow {{ border-color:{c['yellow']}; }}
-        .metric-green .metric-value {{ color:{c['green']}; }} .metric-green .metric-label {{ color:{c['green_dark']}; }} .metric-green {{ border-color:{c['green']}; }}
-        .metric-blue .metric-value {{ color:{c['blue']}; }} .metric-blue .metric-label {{ color:{c['blue_dark']}; }} .metric-blue {{ border-color:{c['blue']}; }}
-        .metric-purple .metric-value {{ color:{c['purple']}; }} .metric-purple .metric-label {{ color:{c['purple']}; }} .metric-purple {{ border-color:{c['purple']}; }}
-
-        .result-success {{ background:rgba(46,204,113,0.10); border-left:6px solid {c['green']}; padding:14px 18px; border-radius:6px; margin:6px 0; color:{c['text_primary']}; font-size:15px; }}
-        .result-error {{ background:rgba(231,76,60,0.10); border-left:6px solid {c['red']}; padding:14px 18px; border-radius:6px; margin:6px 0; color:{c['text_primary']}; font-size:15px; }}
-        .result-info {{ background:rgba(52,152,219,0.10); border-left:6px solid {c['info']}; padding:14px 18px; border-radius:6px; margin:6px 0; color:{c['text_primary']}; font-size:15px; }}
-
-        .footer {{ text-align:center; padding:20px; color:{c['text_secondary']}; font-size:13px; border-top:2px solid {c['card_border']}; margin-top:30px; }}
-        .banner-container {{ border-radius:14px; overflow:hidden; margin-bottom:25px; box-shadow:0 4px 20px {c['shadow']}; }}
-    </style>
-    """, unsafe_allow_html=True)
-
-def render_banner(c):
-    b64 = get_banner_base64()
-    if b64:
-        st.markdown(f'<div class="banner-container"><img src="{b64}" style="width:100%; height:auto; display:block;"></div>', unsafe_allow_html=True)
-    else:
-        st.markdown(f"""
-        <div style="background:linear-gradient(135deg,{c['banner_grad1']},{c['banner_grad2']}); padding:40px 50px; border-radius:14px; margin-bottom:25px; box-shadow:0 6px 25px {c['shadow']};">
-            <h1 style="color:white; font-size:34px; font-weight:800; margin:0;">⚖️ LITIGATION TEAM</h1>
-            <p style="color:rgba(255,255,255,0.95); font-size:17px; margin:6px 0 0 0;">Deadline and Case Management System</p>
-        </div>
-        """, unsafe_allow_html=True)
-
-colors = get_colors(st.session_state.dark_mode)
-inject_css(colors, dark=st.session_state.dark_mode)
-render_banner(colors)
-
-# Credenciales desde secrets
+# SMTP desde secrets (sin exponer datos)
 smtp_cfg = get_smtp_config()
 smtp_configured = smtp_cfg is not None
 
 with st.sidebar:
-    st.markdown(f"""
-    <div class="sidebar-title">
-        <div class="main">⚖️ LITIGATION</div>
-        <div class="sub">ALERT SYSTEM</div>
-    </div>
-    """, unsafe_allow_html=True)
+    st.header("⚖️ LITIGATION")
+    st.caption("ALERT SYSTEM")
+    st.divider()
 
-    st.markdown('<div class="sidebar-section"><span class="icon">🌙</span><span class="label">Modo oscuro</span></div>', unsafe_allow_html=True)
-    dm = st.toggle("", value=st.session_state.dark_mode, label_visibility="collapsed")
-    if dm != st.session_state.dark_mode:
-        st.session_state.dark_mode = dm
-        st.rerun()
-
-    st.markdown('<div class="sidebar-section"><span class="icon">📧</span><span class="label">Correo</span><div class="desc">Credenciales desde secrets</div></div>', unsafe_allow_html=True)
+    st.subheader("📧 Correo")
     if smtp_configured:
-        st.success(f"✅ SMTP: {smtp_cfg['server']}:{smtp_cfg['port']} · {smtp_cfg['username']}")
+        st.success("✅ SMTP configurado")
     else:
-        st.warning("⚠️ No se encontraron credenciales SMTP en secrets.\n\nConfigura `[smtp]` con server, port, username y password.")
+        st.warning("⚠️ SMTP no configurado en secrets.\n\nConfigura `[smtp]` con server, port, username y password.")
 
-    st.markdown('<div class="sidebar-section"><span class="icon">📁</span><span class="label">Datos</span><div class="desc">Carga tu Excel de Litigio</div></div>', unsafe_allow_html=True)
-    uploaded = st.file_uploader("Archivo Excel", type=['xlsx','xls'], label_visibility="collapsed")
+    st.divider()
 
-    st.markdown('<div class="sidebar-section"><span class="icon">⚙️</span><span class="label">Fecha</span><div class="desc">Fecha de referencia</div></div>', unsafe_allow_html=True)
-    fecha_ref = st.date_input("Referencia", value=datetime.now().date(), label_visibility="collapsed")
+    st.subheader("📁 Datos")
+    uploaded = st.file_uploader("Archivo Excel", type=['xlsx','xls'])
 
-    st.markdown('<div class="sidebar-section"><span class="icon">🔬</span><span class="label">Modo prueba</span><div class="desc">Envía a un solo correo</div></div>', unsafe_allow_html=True)
-    test_mode = st.checkbox("", label_visibility="collapsed")
-    test_email = st.text_input("Correo de prueba", placeholder="test@email.com", label_visibility="collapsed") if test_mode else None
+    st.subheader("⚙️ Fecha")
+    fecha_ref = st.date_input("Fecha de referencia", value=datetime.now().date())
 
-    st.markdown("---")
+    st.divider()
+
+    st.subheader("🔬 Modo prueba")
+    test_mode = st.checkbox("Activar modo prueba")
+    test_email = st.text_input("Correo de prueba", placeholder="test@email.com") if test_mode else None
+
+    st.divider()
+
     col1, col2 = st.columns(2)
     with col1:
         enviar_reales = st.button("📨 Enviar", type="primary", use_container_width=True)
     with col2:
         simular = st.button("📄 Simular", use_container_width=True)
-    st.markdown("---")
+
+    st.divider()
     st.caption("🔒 TLS seguro · Sin almacenamiento")
+
+# ============================================================
+# ÁREA PRINCIPAL
+# ============================================================
 
 if uploaded is not None:
     df = pd.read_excel(uploaded)
 
-    st.markdown('<div style="font-weight:700; font-size:20px; margin-bottom:16px;">📊 Resumen de datos</div>', unsafe_allow_html=True)
+    st.subheader("📊 Resumen de datos")
 
     c1, c2, c3, c4 = st.columns(4)
     with c1:
-        st.markdown(f'<div class="metric-container metric-blue"><div class="metric-value">{len(df)}</div><div class="metric-label">Registros</div></div>', unsafe_allow_html=True)
+        st.metric("Registros", len(df))
 
     if 'Case Status' in df.columns:
         rfe_count = df['Case Status'].astype(str).str.upper().str.contains('RFE', na=False).sum()
         with c2:
-            st.markdown(f'<div class="metric-container metric-yellow"><div class="metric-value">{rfe_count}</div><div class="metric-label">RFE</div></div>', unsafe_allow_html=True)
+            st.metric("RFE", rfe_count)
 
     if 'Deadline' in df.columns:
         df_temp = df.copy()
         df_temp['Days_Until'] = df_temp['Deadline'].apply(lambda x: calcular_dias_hasta_deadline(x, fecha_ref))
         late = ((df_temp['Days_Until'] < 0) & (df_temp['Days_Until'] >= -DAYS_AFTER)).sum()
         with c3:
-            st.markdown(f'<div class="metric-container metric-red"><div class="metric-value">{late}</div><div class="metric-label">Late</div></div>', unsafe_allow_html=True)
+            st.metric("Late", late)
         ontime = ((df_temp['Days_Until'] >= 0) & (df_temp['Days_Until'] <= DAYS_BEFORE)).sum()
         with c4:
-            st.markdown(f'<div class="metric-container metric-green"><div class="metric-value">{ontime}</div><div class="metric-label">On Time</div></div>', unsafe_allow_html=True)
+            st.metric("On Time", ontime)
 
     with st.expander("👁️ Vista previa de datos"):
         st.dataframe(df.head(10), use_container_width=True)
@@ -746,31 +556,25 @@ if uploaded is not None:
                     test_email, enviar_reales
                 )
 
-            st.markdown("---")
-            st.markdown('<div style="font-weight:700; font-size:20px;">📋 Resultados</div>', unsafe_allow_html=True)
+            st.divider()
+            st.subheader("📋 Resultados")
 
             for err in errores:
-                st.markdown(f'<div class="result-error">{err}</div>', unsafe_allow_html=True)
+                st.error(err)
             for res in resultados:
-                cls = "result-success" if res.startswith("✅") else ("result-error" if res.startswith("❌") else "result-info")
-                st.markdown(f'<div class="{cls}">{res}</div>', unsafe_allow_html=True)
+                if res.startswith("✅"):
+                    st.success(res)
+                elif res.startswith("❌"):
+                    st.error(res)
+                else:
+                    st.info(res)
 
             if enviar_reales and not errores:
                 st.balloons()
                 st.success("🎉 Proceso completado")
 
 else:
-    st.markdown(f"""
-    <div style="text-align:center; padding:100px 30px; background:{colors['card_bg']}; border-radius:14px; border:2px dashed {colors['card_border']};">
-        <div style="font-size:72px; margin-bottom:24px;">📂</div>
-        <h2 style="font-weight:800; margin:0; font-size:28px;">Carga tu archivo Excel de Litigio</h2>
-        <p style="margin:12px 0 0 0; font-size:17px;">Sube el archivo con los casos para generar alertas de vencimiento</p>
-    </div>
-    """, unsafe_allow_html=True)
+    st.info("📂 Carga tu archivo Excel de Litigio en la barra lateral para comenzar.")
 
-st.markdown(f"""
-<div class="footer">
-    <strong>Litigation Alert System</strong> · Data &amp; Efficiency Team
-    <br>© {datetime.now().year} Community Law Group
-</div>
-""", unsafe_allow_html=True)
+st.divider()
+st.caption(f"Litigation Alert System · Data & Efficiency Team · © {datetime.now().year} Community Law Group")
