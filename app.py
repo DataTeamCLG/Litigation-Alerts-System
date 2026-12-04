@@ -20,7 +20,11 @@ URL_BANNER_GITHUB = "https://raw.githubusercontent.com/Iamnotmanolotaco/Inmigrat
 
 DAYS_BEFORE = 14
 DAYS_AFTER = 150
-LOGO_WIDTH = 180
+
+# --- Logo ---
+TAMANO_LOGO = 120
+LOGO_WIDTH = 120
+LOGO_MAX_BYTES = 8000
 
 # --- Litigio ---
 LITIGATION_RESPONSIBLE = "Kia Poma"
@@ -55,7 +59,7 @@ def get_smtp_config():
         return None
 
 # ============================================================
-# IMÁGENES
+# IMÁGENES (optimización para evitar pixelado en correo)
 # ============================================================
 
 def get_image_from_github(url):
@@ -65,23 +69,60 @@ def get_image_from_github(url):
     except Exception:
         return None
 
-def resize_logo(logo_bytes, target_width=LOGO_WIDTH):
+
+def optimizar_logo(logo_bytes, target_width=LOGO_WIDTH, max_bytes=LOGO_MAX_BYTES):
+    """
+    Convierte el logo a JPEG con fondo blanco, lo redimensiona y comprime
+    iterativamente hasta que pese <= max_bytes. Evita pixelado en clientes
+    de correo (Outlook/Office365).
+    """
+    if logo_bytes is None:
+        return None, None
     try:
-        if logo_bytes is None:
-            return None
-        img = Image.open(BytesIO(logo_bytes))
-        w, h = img.size
+        original = Image.open(BytesIO(logo_bytes))
+        # Aplanar transparencia sobre fondo blanco
+        if original.mode in ('RGBA', 'LA', 'P'):
+            original = original.convert('RGBA')
+            rgb = Image.new("RGB", original.size, (255, 255, 255))
+            rgb.paste(original, mask=original.split()[-1])
+        else:
+            rgb = original.convert("RGB")
+
+        w, h = rgb.size
         target_height = int(target_width * (h / w))
-        img = img.resize((target_width, target_height), Image.Resampling.LANCZOS)
-        out = BytesIO()
-        img.save(out, format='PNG', quality=95, optimize=True)
-        return out.getvalue()
+        img = rgb.resize((target_width, target_height), Image.Resampling.LANCZOS)
+
+        # Compresión iterativa por calidad
+        data = None
+        for quality in (85, 75, 65, 55, 45, 35):
+            out = BytesIO()
+            img.save(out, format='JPEG', quality=quality, optimize=True)
+            data = out.getvalue()
+            if len(data) <= max_bytes:
+                return data, 'jpeg'
+
+        # Si aún pesa demasiado, reducir más el ancho
+        for width in (100, 80):
+            th = int(width * (h / w))
+            small = img.resize((width, th), Image.Resampling.LANCZOS)
+            out = BytesIO()
+            small.save(out, format='JPEG', quality=75, optimize=True)
+            data = out.getvalue()
+            if len(data) <= max_bytes:
+                return data, 'jpeg'
+
+        return data, 'jpeg'
     except Exception:
-        return logo_bytes
+        return logo_bytes, 'png'
+
 
 def get_logo_bytes():
-    b = get_image_from_github(URL_LOGO_GITHUB)
-    return resize_logo(b, LOGO_WIDTH) if b else None
+    """Devuelve (bytes, mime_type) del logo optimizado."""
+    raw = get_image_from_github(URL_LOGO_GITHUB)
+    if not raw:
+        return None, None
+    return optimizar_logo(raw, LOGO_WIDTH, LOGO_MAX_BYTES)
+
 
 def get_banner_base64():
     b = get_image_from_github(URL_BANNER_GITHUB)
@@ -169,8 +210,8 @@ def generar_html_correo(cases, fecha_ref, logo_cid=None):
     if logo_cid:
         logo_html = f"""
         <div class="footer-logo">
-            <img src="cid:{logo_cid}" alt="Community Law Group" width="{LOGO_WIDTH}"
-                 style="width:{LOGO_WIDTH}px; height:auto; border:none; display:block; margin:0 auto;">
+            <img src="cid:{logo_cid}" alt="Community Law Group" width="{TAMANO_LOGO}"
+                 style="width:{TAMANO_LOGO}px; height:auto; border:none; display:block; margin:0 auto;">
         </div>
         """
 
@@ -230,7 +271,7 @@ def generar_html_correo(cases, fecha_ref, logo_cid=None):
             .footer-text {{ font-size:11px; color:#6a7e9e; margin-bottom:5px; }}
             .footer-note {{ font-size:10px; color:#8a9eb8; }}
             .footer-logo {{ margin:10px 0 8px 0; text-align:center; }}
-            .footer-logo img {{ width:{LOGO_WIDTH}px !important; height:auto !important; max-width:{LOGO_WIDTH}px !important; border:none !important; display:block !important; margin:0 auto !important; }}
+            .footer-logo img {{ width:{TAMANO_LOGO}px !important; height:auto !important; max-width:{TAMANO_LOGO}px !important; border:none !important; display:block !important; margin:0 auto !important; }}
         </style>
     </head>
     <body>
@@ -374,10 +415,10 @@ def generar_html_correo(cases, fecha_ref, logo_cid=None):
     return html
 
 # ============================================================
-# ENVÍO SMTP
+# ENVÍO SMTP (con logo optimizado en JPEG + base64)
 # ============================================================
 
-def enviar_correo_smtp(smtp_cfg, to_emails, cc_emails, subject, html_body, logo_bytes=None):
+def enviar_correo_smtp(smtp_cfg, to_emails, cc_emails, subject, html_body, logo_bytes=None, logo_mime='jpeg'):
     try:
         msg = MIMEMultipart('related')
         msg['Subject'] = subject
@@ -387,18 +428,21 @@ def enviar_correo_smtp(smtp_cfg, to_emails, cc_emails, subject, html_body, logo_
             msg['CC'] = ", ".join(cc_emails)
         msg['X-Priority'] = '1'
 
-        msg.attach(MIMEText(html_body, 'html'))
+        msg_alt = MIMEMultipart('alternative')
+        msg_alt.attach(MIMEText(html_body, 'html', 'utf-8'))
+        msg.attach(msg_alt)
 
         if logo_bytes:
             try:
                 cid = "company_logo_cid"
                 img = MIMEImage(logo_bytes)
                 img.add_header('Content-ID', f'<{cid}>')
-                img.add_header('Content-Disposition', 'inline', filename='logo.png')
+                img.add_header('Content-Disposition', 'inline', filename=f'logo.{logo_mime}')
                 img.add_header('X-Attachment-Id', cid)
+                img.add_header('Content-Transfer-Encoding', 'base64')
                 msg.attach(img)
             except Exception as e:
-                print(f"⚠️ Error adjuntando logo: {e}")
+                print(f"Error adjuntando logo: {e}")
 
         context = ssl.create_default_context()
         with smtplib.SMTP(smtp_cfg["server"], smtp_cfg["port"]) as server:
@@ -429,7 +473,7 @@ def procesar_alertas(df, fecha_ref, smtp_cfg, test_email=None, enviar_reales=Fal
     if len(df_alerts) == 0:
         return [], ["⚠️ No hay casos que requieran alerta en el período seleccionado"]
 
-    logo_bytes = get_logo_bytes()
+    logo_bytes, logo_mime = get_logo_bytes()
     logo_cid = "company_logo_cid" if logo_bytes else None
 
     html_body = generar_html_correo(df_alerts, fecha_ref, logo_cid)
@@ -447,7 +491,8 @@ def procesar_alertas(df, fecha_ref, smtp_cfg, test_email=None, enviar_reales=Fal
 
     if enviar_reales and smtp_cfg:
         ok, msg = enviar_correo_smtp(
-            smtp_cfg, to_email, cc_email, subject, html_body, logo_bytes
+            smtp_cfg, to_email, cc_email, subject, html_body,
+            logo_bytes, logo_mime
         )
         if ok:
             resultados.append(f"✅ Enviado a {', '.join(to_email)} (CC: {', '.join(cc_email) if cc_email else '—'})")
